@@ -29,3 +29,21 @@
   font-weight: 700;
   font-style: normal;
 }
+
+table.dataTable tbody tr > * {
+  background-color: #fff !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+table.dataTable tbody tr:nth-child(even) > *,
+table.dataTable tbody tr:hover > * {
+  background-color: #fff !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+table.dataTable {
+  --dt-row-stripe: 255, 255, 255;
+  --dt-row-hover: 255, 255, 255;
+}

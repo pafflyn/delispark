@@ -4,6 +4,8 @@ from flask import send_file, abort, Response
 from app.utils.helpers import login_required, role_required
 from app.utils.error_handler import handle_mysql_error
 from datetime import datetime, timedelta, time
+from io import BytesIO
+from PIL import Image, UnidentifiedImageError
 
 wahana_bp = Blueprint('wahana_bp', __name__)
 
@@ -30,7 +32,35 @@ def wahana_image(id):
             return redirect(url_for('static', filename='uploads/' + img))
         # If stored as bytes/blob, stream it
         if isinstance(img, (bytes, bytearray)):
-            return Response(img, mimetype='image/jpeg')
+            image_bytes = bytes(img)
+            try:
+                with Image.open(BytesIO(image_bytes)) as image:
+                    image.load()
+                    image_format = image.format
+                    if image_format == 'AVIF':
+                        output = BytesIO()
+                        has_alpha = 'A' in image.getbands()
+                        output_format = 'PNG' if has_alpha else 'JPEG'
+                        image.convert('RGBA' if has_alpha else 'RGB').save(
+                            output,
+                            format=output_format,
+                            **({'optimize': True} if has_alpha else {
+                                'quality': 90,
+                                'optimize': True,
+                            }),
+                        )
+                        image_bytes = output.getvalue()
+                        image_format = output_format
+            except (UnidentifiedImageError, OSError):
+                return Response('Format gambar tidak didukung.', status=415)
+            mimetype = {
+                'PNG': 'image/png',
+                'JPEG': 'image/jpeg',
+                'GIF': 'image/gif',
+            }.get(image_format)
+            if not mimetype:
+                return Response('Format gambar tidak didukung.', status=415)
+            return Response(image_bytes, mimetype=mimetype)
         abort(404)
     except Exception as e:
         return handle_mysql_error(e, 'wahana_bp.wahana_image')

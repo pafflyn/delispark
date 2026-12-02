@@ -104,6 +104,7 @@ def validasi_tiket():
             JOIN reservasi r ON t.id_reservasi = r.id_reservasi
             JOIN pengguna u ON r.id_pengguna = u.id_pengguna
             WHERE t.status_tiket = 'sudah_digunakan'
+              AND r.status_pembayaran = 'selesai'
             GROUP BY t.id_tiket, t.kode_tiket, u.nama_pengguna, w.nama_wahana
             ORDER BY waktu_validasi DESC
             LIMIT 100
@@ -127,10 +128,12 @@ def validasi_tiket():
                             s.waktu_mulai,
                             s.waktu_selesai,
                             w.id_wahana,
-                            w.nama_wahana
+                            w.nama_wahana,
+                            r.status_pembayaran
                         FROM tiket t
                         JOIN sesi s ON t.id_sesi = s.id_sesi
                         JOIN wahana w ON s.id_wahana = w.id_wahana
+                        JOIN reservasi r ON t.id_reservasi = r.id_reservasi
                         WHERE t.kode_tiket = %s
                     """, (kode_tiket,))
                     result = cur.fetchone()
@@ -139,6 +142,9 @@ def validasi_tiket():
                         flash('Kode tiket tidak ditemukan.', 'danger')
                     elif result[2] == 'sudah_digunakan':
                         flash('Tiket ini sudah digunakan sebelumnya.', 'warning')
+                    elif result[9] != 'selesai':
+                        flash('Reservasi belum dibayar; tiket belum dapat digunakan.', 'warning')
+                        result = None
 
             elif 'validasi' in request.form:
                 id_tiket = request.form.get('id_tiket')
@@ -147,43 +153,52 @@ def validasi_tiket():
 
                 # 1️⃣ Update tiket status
                 cur.execute("""
-                    UPDATE tiket 
-                    SET status_tiket = 'sudah_digunakan'
-                    WHERE id_tiket = %s
-                """, (id_tiket,))
-
-                # 2️⃣ Insert into validasi log
-                cur.execute("""
-                    INSERT INTO validasi (id_pengguna, id_wahana)
-                    VALUES (%s, %s)
-                """, (id_pengguna, id_wahana))
-
-                mysql.connection.commit()
-                flash('Tiket berhasil divalidasi dan dicatat di log validasi.', 'success')
-                result = None
-
-                # Refresh the recent list using the same stable query (avoid multiplication)
-                cur.execute("""
-                    SELECT
-                        t.kode_tiket,
-                        u.nama_pengguna,
-                        w.nama_wahana,
-                        (
-                            SELECT MAX(v.waktu_validasi)
-                            FROM validasi v
-                            WHERE v.id_wahana = w.id_wahana
-                        ) AS waktu_validasi
-                    FROM tiket t
+                    UPDATE tiket t
                     JOIN sesi s ON t.id_sesi = s.id_sesi
-                    JOIN wahana w ON s.id_wahana = w.id_wahana
                     JOIN reservasi r ON t.id_reservasi = r.id_reservasi
-                    JOIN pengguna u ON r.id_pengguna = u.id_pengguna
-                    WHERE t.status_tiket = 'sudah_digunakan'
-                    GROUP BY t.id_tiket, t.kode_tiket, u.nama_pengguna, w.nama_wahana
-                    ORDER BY waktu_validasi DESC
-                    LIMIT 100
-                """)
-                validasi_list = cur.fetchall()
+                    SET t.status_tiket = 'sudah_digunakan'
+                    WHERE t.id_tiket = %s
+                      AND s.id_wahana = %s
+                      AND r.status_pembayaran = 'selesai'
+                      AND t.status_tiket = 'belum_digunakan'
+                """, (id_tiket, id_wahana))
+
+                if cur.rowcount != 1:
+                    flash('Reservasi belum dibayar, tiket sudah digunakan, atau wahana tidak cocok.', 'warning')
+                else:
+                    # 2️⃣ Insert into validasi log
+                    cur.execute("""
+                        INSERT INTO validasi (id_pengguna, id_wahana, id_tiket)
+                        VALUES (%s, %s, %s)
+                    """, (id_pengguna, id_wahana, id_tiket))
+
+                    mysql.connection.commit()
+                    flash('Tiket berhasil divalidasi dan dicatat di log validasi.', 'success')
+                    result = None
+
+                    # Refresh the recent list using the same stable query (avoid multiplication)
+                    cur.execute("""
+                        SELECT
+                            t.kode_tiket,
+                            u.nama_pengguna,
+                            w.nama_wahana,
+                            (
+                                SELECT MAX(v.waktu_validasi)
+                                FROM validasi v
+                                WHERE v.id_wahana = w.id_wahana
+                            ) AS waktu_validasi
+                        FROM tiket t
+                        JOIN sesi s ON t.id_sesi = s.id_sesi
+                        JOIN wahana w ON s.id_wahana = w.id_wahana
+                        JOIN reservasi r ON t.id_reservasi = r.id_reservasi
+                        JOIN pengguna u ON r.id_pengguna = u.id_pengguna
+                        WHERE t.status_tiket = 'sudah_digunakan'
+                          AND r.status_pembayaran = 'selesai'
+                        GROUP BY t.id_tiket, t.kode_tiket, u.nama_pengguna, w.nama_wahana
+                        ORDER BY waktu_validasi DESC
+                        LIMIT 100
+                    """)
+                    validasi_list = cur.fetchall()
 
         cur.close()
     except Exception as e:
@@ -304,7 +319,8 @@ def api_cek_tiket():
                 s.waktu_selesai,
                 w.id_wahana,
                 w.nama_wahana,
-                u.nama_pengguna
+                u.nama_pengguna,
+                r.status_pembayaran
             FROM tiket t
             JOIN sesi s ON t.id_sesi = s.id_sesi
             JOIN wahana w ON s.id_wahana = w.id_wahana
@@ -317,6 +333,11 @@ def api_cek_tiket():
 
         if not row:
             return jsonify(success=False, message='Kode tiket tidak ditemukan'), 404
+        if row[10] != 'selesai':
+            return jsonify(
+                success=False,
+                message='Reservasi belum dibayar. Tiket belum dapat digunakan.',
+            ), 409
 
         # pack result
         result = {
@@ -350,18 +371,30 @@ def api_validasi():
             return jsonify(success=False, message='Data validasi tidak lengkap'), 400
 
         cur = mysql.connection.cursor()
-        # update tiket
+        # Update the ticket only once and ensure it belongs to the submitted ride.
         cur.execute("""
-            UPDATE tiket 
-            SET status_tiket = 'sudah_digunakan'
-            WHERE id_tiket = %s
-        """, (id_tiket,))
+            UPDATE tiket t
+            JOIN sesi s ON t.id_sesi = s.id_sesi
+            JOIN reservasi r ON t.id_reservasi = r.id_reservasi
+            SET t.status_tiket = 'sudah_digunakan'
+            WHERE t.id_tiket = %s
+              AND s.id_wahana = %s
+              AND r.status_pembayaran = 'selesai'
+              AND t.status_tiket = 'belum_digunakan'
+        """, (id_tiket, id_wahana))
+
+        if cur.rowcount != 1:
+            cur.close()
+            return jsonify(
+                success=False,
+                message='Reservasi belum dibayar, tiket sudah digunakan, atau wahana tidak cocok.',
+            ), 409
 
         # insert log validasi
         cur.execute("""
-            INSERT INTO validasi (id_pengguna, id_wahana)
-            VALUES (%s, %s)
-        """, (id_pengguna, id_wahana))
+            INSERT INTO validasi (id_pengguna, id_wahana, id_tiket)
+            VALUES (%s, %s, %s)
+        """, (id_pengguna, id_wahana, id_tiket))
 
         mysql.connection.commit()
         cur.close()

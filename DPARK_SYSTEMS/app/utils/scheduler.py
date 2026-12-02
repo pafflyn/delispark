@@ -10,7 +10,7 @@ last_run_info = {
 
 def start_scheduler(app):
     """
-    Start a background job that generates new sessions daily.
+    Start the existing daily session generation job.
     """
     def job():
         with app.app_context():
@@ -26,8 +26,33 @@ def start_scheduler(app):
 
     # Run every day at 00:10 AM
     scheduler.add_job(job, 'cron', hour=0, minute=10, id='auto_sesi_job', replace_existing=True)
-    scheduler.start()
+    if not scheduler.running:
+        scheduler.start()
     print("🕒 Daily session generation scheduler started (00:10 AM).")
+
+
+def start_reservation_expiry_scheduler(app):
+    def job():
+        with app.app_context():
+            try:
+                from app.models.reservasi_model import expire_overdue_reservations
+
+                expired_count = expire_overdue_reservations()
+                if expired_count:
+                    print(f"[{datetime.now()}] Marked {expired_count} reservations as failed.")
+            except Exception as e:
+                print(f"⚠️ Error expiring reservations: {e}")
+
+    scheduler.add_job(
+        job,
+        'interval',
+        minutes=1,
+        id='expire_reservations_job',
+        replace_existing=True,
+    )
+    if not scheduler.running:
+        scheduler.start()
+    print("Reservation expiry scheduler started (every minute).")
 
 def get_scheduler_status():
     """

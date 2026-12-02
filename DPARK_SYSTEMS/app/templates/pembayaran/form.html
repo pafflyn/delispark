@@ -62,6 +62,17 @@
         </div>
       </div>
 
+      <div class="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4">
+        <div class="text-sm text-amber-900">Selesaikan pembayaran dalam</div>
+        <div id="payment-countdown"
+             class="mt-1 text-2xl font-bold text-amber-900"
+             data-seconds="{{ reservasi.sisa_pembayaran_detik or 0 }}"
+             data-expire-url="{{ url_for('reservasi_bp.reservasi_expire', id_reservasi=reservasi.id_reservasi) }}">--:--</div>
+        <div id="payment-expired-message" class="mt-1 hidden text-sm text-red-700">
+          Waktu habis. Memperbarui status reservasi...
+        </div>
+      </div>
+
       <form method="POST" class="space-y-4">
         <div>
           <label for="metode_pembayaran" class="block text-sm font-medium text-gray-700 mb-1">Metode Pembayaran</label>
@@ -76,7 +87,7 @@
         <input type="hidden" name="jumlah_bayar" value="{{ reservasi.total_harga }}">
 
         <div class="pt-2">
-          <button type="submit"
+          <button id="submit-payment" type="submit"
                   class="w-full px-4 py-3 bg-[#00013E] text-white font-medium rounded-lg hover:bg-[#030452] focus:outline-none focus:ring-2 focus:ring-blue-500">
             Bayar Sekarang
           </button>
@@ -93,6 +104,52 @@
     </div>
 
   </div>
+
+  <script>
+    const countdown = document.getElementById('payment-countdown');
+    const expiredMessage = document.getElementById('payment-expired-message');
+    const submitButton = document.getElementById('submit-payment');
+    let remainingSeconds = Number(countdown.dataset.seconds);
+    let expiryRequested = false;
+
+    function expireReservation() {
+      if (expiryRequested) return;
+      expiryRequested = true;
+      fetch(countdown.dataset.expireUrl, {
+        method: 'POST',
+        headers: {'X-Requested-With': 'XMLHttpRequest'}
+      }).then(async response => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.pesan || 'Gagal memperbarui reservasi.');
+        expiredMessage.textContent = 'Reservasi gagal dan kuota telah dikembalikan.';
+      }).catch(error => {
+        expiredMessage.textContent =
+          `Status belum dapat diperbarui: ${error.message}. Muat ulang daftar reservasi.`;
+      });
+    }
+
+    function renderCountdown() {
+      if (remainingSeconds <= 0) {
+        countdown.textContent = '00:00';
+        expiredMessage.classList.remove('hidden');
+        submitButton.disabled = true;
+        submitButton.classList.add('opacity-50', 'cursor-not-allowed');
+        expireReservation();
+        return;
+      }
+
+      const minutes = Math.floor(remainingSeconds / 60).toString().padStart(2, '0');
+      const seconds = (remainingSeconds % 60).toString().padStart(2, '0');
+      countdown.textContent = `${minutes}:${seconds}`;
+    }
+
+    renderCountdown();
+    const countdownInterval = window.setInterval(() => {
+      remainingSeconds -= 1;
+      renderCountdown();
+      if (remainingSeconds <= 0) window.clearInterval(countdownInterval);
+    }, 1000);
+  </script>
 
 </body>
 </html>

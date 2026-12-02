@@ -27,7 +27,7 @@
                 <p class="mb-2 text-lg">Upload Gambar Wahana Disini</p>
               </div>
               <img id="preview-img" src="{% if wahana and wahana[4] %}{{ url_for('wahana_bp.wahana_image', id=wahana[0]) }}{% endif %}" class="mx-auto my-auto max-h-56 object-contain rounded-lg {% if not wahana or not wahana[4] %}hidden{% endif %}" />
-              <input id="gambar_wahana" type="file" name="gambar_wahana" class="hidden" accept="image/*">
+              <input id="gambar_wahana" type="file" name="gambar_wahana" class="hidden" accept=".png,.jpg,.jpeg,.gif,.avif">
             </label>
           </div>
 

@@ -1,10 +1,12 @@
 import datetime
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+from flask import Blueprint, current_app, jsonify, render_template, request, redirect, url_for, flash, session
 from app.controllers.sesi_controller import sesi_list
 from app.models import reservasi_model, pembayaran_model
+from app.models.pembayaran_model import PaymentExpiredError
 from app.models import wahana_model, sesi_model
 from app.utils.helpers import login_required, role_required
 from app.utils.error_handler import handle_mysql_error
+from app import mysql
 
 reservasi_bp = Blueprint('reservasi_bp', __name__)
 
@@ -19,6 +21,41 @@ def reservasi_list():
         return render_template('reservasi/reservasi_list.html', reservasi=reservasi)
     except Exception as e:
         return handle_mysql_error(e, 'user_bp.user_dashboard')
+
+
+@reservasi_bp.route('/reservasi/<int:id_reservasi>/expire', methods=['POST'])
+@login_required
+@role_required('pelanggan')
+def reservasi_expire(id_reservasi):
+    id_pengguna = session.get('id_pengguna')
+    cur = None
+    try:
+        reservasi_model.expire_overdue_reservations(
+            id_reservasi=id_reservasi,
+            id_pengguna=id_pengguna,
+        )
+        cur = mysql.connection.cursor()
+        cur.execute(
+            """SELECT status_pembayaran
+               FROM reservasi
+               WHERE id_reservasi = %s AND id_pengguna = %s""",
+            (id_reservasi, id_pengguna),
+        )
+        row = cur.fetchone()
+        if not row:
+            return jsonify({'status': 'gagal', 'pesan': 'Reservasi tidak ditemukan.'}), 404
+        if row[0] != 'gagal':
+            return jsonify({
+                'status': 'gagal',
+                'pesan': 'Batas waktu pembayaran belum terlewati.',
+            }), 409
+        return jsonify({'status': 'sukses', 'pesan': 'Reservasi kedaluwarsa.'}), 200
+    except Exception:
+        current_app.logger.exception('Failed to expire reservation %s', id_reservasi)
+        return jsonify({'status': 'gagal', 'pesan': 'Gagal memperbarui status reservasi.'}), 500
+    finally:
+        if cur:
+            cur.close()
 
 
 # --- New user-friendly reservation flow ---
@@ -232,7 +269,16 @@ def pembayaran_form(id_reservasi):
             return render_template('pembayaran/success.html', pdf_file=result.get('pdf_file'), id_pembayaran=result.get('id_pembayaran'), email_to=email_to, sending=sending)
 
         reservasi = reservasi_model.get_reservasi(id_reservasi)
+        if not reservasi:
+            flash('Reservasi tidak ditemukan.', 'danger')
+            return redirect(url_for('reservasi_bp.reservasi_list'))
+        if reservasi.get('status_pembayaran') != 'menunggu':
+            flash('Waktu pembayaran telah habis atau reservasi sudah dibayar.', 'warning')
+            return redirect(url_for('reservasi_bp.reservasi_list'))
         return render_template('pembayaran/form.html', reservasi=reservasi)
+    except PaymentExpiredError as e:
+        flash(str(e), 'warning')
+        return redirect(url_for('reservasi_bp.reservasi_list'))
     except Exception as e:
         return handle_mysql_error(e, 'reservasi_bp.reservasi_list')
 

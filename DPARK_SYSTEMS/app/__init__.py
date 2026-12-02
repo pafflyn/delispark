@@ -1,7 +1,6 @@
 from flask import Flask
 from flask_mysqldb import MySQL
-from app.utils.sesi_auto import generate_auto_sesi
-from app.utils.scheduler import start_scheduler
+from app.utils.scheduler import start_reservation_expiry_scheduler
 from config import Config
 from flask_mail import Mail
 from flask_cors import CORS
@@ -15,7 +14,11 @@ def create_app():
     mysql.init_app(app)
     mail.init_app(app)
 
-    CORS(app, resources={r"/api/*": {"origins": "*"}})
+    CORS(app, resources={
+        r"/api/.*": {"origins": "*"},
+        r"/wahana/image/.*": {"origins": "*"},
+        r"/static/uploads/.*": {"origins": "*"},
+    })
 
     from app.controllers import register_blueprints
     register_blueprints(app)
@@ -54,5 +57,7 @@ def create_app():
             return None
 
     app.jinja_env.filters['col'] = col
-        
+
+    start_reservation_expiry_scheduler(app)
+
     return app

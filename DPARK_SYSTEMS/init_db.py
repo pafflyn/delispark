@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS reservasi (
     id_pengguna INT NOT NULL,
     tanggal_reservasi DATETIME DEFAULT CURRENT_TIMESTAMP,
     total_harga INT,
-    status_pembayaran ENUM('menunggu','selesai') DEFAULT 'menunggu',
+    status_pembayaran ENUM('menunggu','selesai','gagal') DEFAULT 'menunggu',
     kode_unik VARCHAR(50),
     FOREIGN KEY (id_pengguna) REFERENCES pengguna(id_pengguna)
 );
@@ -72,9 +72,13 @@ CREATE TABLE IF NOT EXISTS validasi (
     id_validasi INT AUTO_INCREMENT PRIMARY KEY,
     id_pengguna INT NOT NULL,
     id_wahana INT NOT NULL,
+    id_tiket INT NULL,
     waktu_validasi DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (id_pengguna) REFERENCES pengguna(id_pengguna),
-    FOREIGN KEY (id_wahana) REFERENCES wahana(id_wahana)
+    FOREIGN KEY (id_wahana) REFERENCES wahana(id_wahana),
+    CONSTRAINT uq_validasi_id_tiket UNIQUE (id_tiket),
+    CONSTRAINT fk_validasi_tiket FOREIGN KEY (id_tiket)
+        REFERENCES tiket(id_tiket) ON DELETE SET NULL
 );
 
 -- Table for password reset tokens for pengguna
@@ -97,6 +101,26 @@ def init_db():
         stmt = statement.strip()
         if stmt:
             cur.execute(stmt)
+
+    cur.execute("SHOW COLUMNS FROM validasi LIKE 'id_tiket'")
+    if cur.fetchone() is None:
+        cur.execute("""
+            ALTER TABLE validasi
+            ADD COLUMN id_tiket INT NULL,
+            ADD CONSTRAINT uq_validasi_id_tiket UNIQUE (id_tiket),
+            ADD CONSTRAINT fk_validasi_tiket FOREIGN KEY (id_tiket)
+                REFERENCES tiket(id_tiket) ON DELETE SET NULL
+        """)
+
+    cur.execute("SHOW COLUMNS FROM reservasi LIKE 'status_pembayaran'")
+    status_column = cur.fetchone()
+    if status_column and 'gagal' not in str(status_column[1]).lower():
+        cur.execute("""
+            ALTER TABLE reservasi
+            MODIFY status_pembayaran ENUM('menunggu','selesai','gagal')
+            DEFAULT 'menunggu'
+        """)
+
     mysql.connection.commit()
     cur.close()
     print("✅ Database tables created successfully!")

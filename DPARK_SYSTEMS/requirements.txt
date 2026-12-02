@@ -24,3 +24,4 @@ Jinja2
 MarkupSafe
 reportslab
 qrcode
+Pillow

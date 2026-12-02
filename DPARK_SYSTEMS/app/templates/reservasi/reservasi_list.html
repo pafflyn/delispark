@@ -5,10 +5,9 @@
   <title>Reservasi Saya</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   
-  <link rel="stylesheet" href="{{ url_for('static', filename='src/css/output.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='src/css/input.css') }}">
-  
   <link rel="stylesheet" href="https://cdn.datatables.net/2.3.4/css/dataTables.tailwindcss.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='src/css/input.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='src/css/output.css') }}">
 
   <style>
     /* Opsional: Kustomisasi agar pagination DataTables terlihat lebih rapi */
@@ -73,6 +72,8 @@
                     class="inline-block text-white bg-[#00013E] hover:bg-[#181966] focus:ring-4 focus:ring-blue-300 font-medium rounded-lg text-xs px-3 py-1.5 transition-all">
                     Bayar
                   </a>
+                {% elif r.status_pembayaran == 'gagal' %}
+                  <span class="text-red-600 font-semibold text-xs">Gagal</span>
                 {% else %}
                   <span class="text-green-600 font-semibold text-xs flex items-center gap-1">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>

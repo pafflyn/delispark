@@ -1,5 +1,6 @@
 from flask import Blueprint, render_template, request, session, flash, redirect, url_for
-from app.models.pembayaran_model import add_pembayaran
+from app.models.pembayaran_model import add_pembayaran, PaymentExpiredError
+from app.models import reservasi_model
 from app.utils.helpers import login_required, role_required
 from app import mysql
 
@@ -10,6 +11,10 @@ pembayaran_bp = Blueprint('pembayaran_bp', __name__)
 @role_required('pelanggan')
 def pembayaran_add(id_reservasi):
     # Fetch reservation info and cast ENUM to string in SQL
+    reservasi_model.expire_overdue_reservations(
+        id_reservasi=id_reservasi,
+        id_pengguna=session['id_pengguna'],
+    )
     cur = mysql.connection.cursor()
     cur.execute("""
         SELECT 
@@ -29,11 +34,10 @@ def pembayaran_add(id_reservasi):
     # Explicitly assign variables
     id_reservasi_db = int(row[0])
     total_harga_db = int(row[1])
-    status_pembayaran_db = row[2]  # will always be 'menunggu' or 'selesai'
+    status_pembayaran_db = row[2]
 
-    # Check if reservation is already paid
-    if status_pembayaran_db == 'selesai':
-        flash('Reservasi ini sudah dibayar.', 'info')
+    if status_pembayaran_db != 'menunggu':
+        flash('Waktu pembayaran telah habis atau reservasi sudah dibayar.', 'warning')
         return redirect(url_for('reservasi_bp.reservasi_list'))
 
     if request.method == 'POST':
@@ -43,7 +47,11 @@ def pembayaran_add(id_reservasi):
             'metode_pembayaran': request.form['metode_pembayaran']
         }
         # Call the model function
-        add_pembayaran(id_reservasi_db, form)
+        try:
+            add_pembayaran(id_reservasi_db, form)
+        except PaymentExpiredError as e:
+            flash(str(e), 'warning')
+            return redirect(url_for('reservasi_bp.reservasi_list'))
         flash('Pembayaran berhasil!', 'success')
         return redirect(url_for('reservasi_bp.reservasi_list'))
 

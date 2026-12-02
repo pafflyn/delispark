@@ -380,13 +380,13 @@ def laporan_menu():
     try:
         cur = mysql.connection.cursor()
         
-        # --- Daftar Pengunjung: All reservations with payment info ---
+        # --- Daftar Pengunjung: paid reservations with one row per ride ---
         cur.execute("""
             SELECT 
                 p.id_pengguna,
                 p.nama_pengguna,
                 p.email,
-                COUNT(t.id_tiket) AS jumlah_tiket,
+                COUNT(DISTINCT t.id_tiket) AS jumlah_tiket,
                 w.nama_wahana,
                 r.tanggal_reservasi,
                 pb.metode_pembayaran,
@@ -396,42 +396,55 @@ def laporan_menu():
             JOIN tiket t ON r.id_reservasi = t.id_reservasi
             JOIN sesi s ON t.id_sesi = s.id_sesi
             JOIN wahana w ON s.id_wahana = w.id_wahana
-            LEFT JOIN pembayaran pb ON r.id_reservasi = pb.id_reservasi
+            LEFT JOIN pembayaran pb
+                ON pb.id_reservasi = r.id_reservasi
+                AND pb.id_pembayaran = (
+                    SELECT MAX(pb_latest.id_pembayaran)
+                    FROM pembayaran pb_latest
+                    WHERE pb_latest.id_reservasi = r.id_reservasi
+                )
             WHERE r.status_pembayaran = 'selesai'
-            GROUP BY r.id_reservasi, p.id_pengguna
+            GROUP BY
+                r.id_reservasi, p.id_pengguna, p.nama_pengguna, p.email,
+                w.id_wahana, w.nama_wahana, r.tanggal_reservasi,
+                pb.metode_pembayaran, pb.jumlah_bayar
             ORDER BY r.tanggal_reservasi DESC
         """)
         daftar_pengunjung = cur.fetchall()
         
-        # --- Kunjungan Selesai: Only validated tickets with staff name ---
+        # --- Kunjungan Selesai: validated tickets joined to their validator ---
         cur.execute("""
             SELECT 
                 p.id_pengguna,
                 p.nama_pengguna,
                 p.email,
-                COUNT(t.id_tiket) AS jumlah_tiket,
+                COUNT(DISTINCT t.id_tiket) AS jumlah_tiket,
                 w.nama_wahana,
                 r.tanggal_reservasi,
                 pb.metode_pembayaran,
                 pb.jumlah_bayar,
                 staff.nama_pengguna AS nama_staff
-            FROM validasi v
-            JOIN tiket t ON v.id_pengguna = t.id_reservasi OR t.id_tiket = (
-                SELECT id_tiket FROM tiket WHERE kode_tiket IN (
-                    SELECT kode_tiket FROM tiket WHERE id_reservasi IN (
-                        SELECT id_reservasi FROM reservasi WHERE id_pengguna = v.id_pengguna
-                    )
-                )
-            )
+            FROM tiket t
+            JOIN validasi v ON v.id_tiket = t.id_tiket
             JOIN reservasi r ON t.id_reservasi = r.id_reservasi
             JOIN pengguna p ON r.id_pengguna = p.id_pengguna
             JOIN sesi s ON t.id_sesi = s.id_sesi
             JOIN wahana w ON s.id_wahana = w.id_wahana
             JOIN pengguna staff ON v.id_pengguna = staff.id_pengguna
-            LEFT JOIN pembayaran pb ON r.id_reservasi = pb.id_reservasi
+            LEFT JOIN pembayaran pb
+                ON pb.id_reservasi = r.id_reservasi
+                AND pb.id_pembayaran = (
+                    SELECT MAX(pb_latest.id_pembayaran)
+                    FROM pembayaran pb_latest
+                    WHERE pb_latest.id_reservasi = r.id_reservasi
+                )
             WHERE t.status_tiket = 'sudah_digunakan'
-            GROUP BY r.id_reservasi, p.id_pengguna, staff.id_pengguna
-            ORDER BY v.waktu_validasi DESC
+            GROUP BY
+                r.id_reservasi, p.id_pengguna, p.nama_pengguna, p.email,
+                w.id_wahana, w.nama_wahana, r.tanggal_reservasi,
+                pb.metode_pembayaran, pb.jumlah_bayar,
+                staff.id_pengguna, staff.nama_pengguna
+            ORDER BY MAX(v.waktu_validasi) DESC
         """)
         kunjungan_selesai = cur.fetchall()
         

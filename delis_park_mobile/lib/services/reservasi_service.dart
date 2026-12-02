@@ -18,7 +18,14 @@ class ReservasiService {
     return Reservasi.fromDetailJson(json['data'] as Map<String, dynamic>);
   }
 
-  Future<Reservasi> buat({required int idSesi, required int jumlahTiket}) async {
+  Future<void> expire(int id) async {
+    await api.post('/api/reservasi/$id/expire');
+  }
+
+  Future<Reservasi> buat({
+    required int idSesi,
+    required int jumlahTiket,
+  }) async {
     final json = await api.post(
       '/api/reservasi',
       body: {'id_sesi': idSesi, 'jumlah_tiket': jumlahTiket},
@@ -34,10 +41,7 @@ class ReservasiService {
   }) async {
     final json = await api.post(
       '/api/pembayaran/$idReservasi',
-      body: {
-        'jumlah_bayar': jumlahBayar,
-        'metode_pembayaran': metode,
-      },
+      body: {'jumlah_bayar': jumlahBayar, 'metode_pembayaran': metode},
     );
     final data = json['data'] as Map<String, dynamic>;
     return (data['pdf_file'] ?? '') as String;

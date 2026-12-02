@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify, g
+from flask import Blueprint, current_app, request, jsonify, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from app import mysql
 from app.models import reservasi_model, pembayaran_model
@@ -139,9 +139,19 @@ def reservasi_create():
 def reservasi_detail(id_reservasi):
     cur = None
     try:
+        reservasi_model.expire_overdue_reservations(
+            id_reservasi=id_reservasi,
+            id_pengguna=current_user_id(),
+        )
         cur = mysql.connection.cursor()
         cur.execute(
             """SELECT r.id_reservasi, r.total_harga, r.status_pembayaran, r.kode_unik,
+                      CASE WHEN r.status_pembayaran = 'menunggu'
+                           THEN GREATEST(0, CEIL(TIMESTAMPDIFF(
+                               MICROSECOND, NOW(), DATE_ADD(r.tanggal_reservasi, INTERVAL 10 MINUTE)
+                           ) / 1000000))
+                           ELSE 0
+                      END AS sisa_pembayaran_detik,
                       s.nama_sesi, s.waktu_mulai, s.waktu_selesai, w.nama_wahana
                FROM reservasi r
                JOIN tiket t ON t.id_reservasi = r.id_reservasi
@@ -155,12 +165,15 @@ def reservasi_detail(id_reservasi):
         if not res:
             return jsonify({'status': 'gagal', 'pesan': 'Reservasi tidak ditemukan.'}), 404
 
-        cur.execute(
-            """SELECT t.id_tiket, t.kode_tiket, t.status_tiket
-               FROM tiket t WHERE t.id_reservasi = %s ORDER BY t.id_tiket""",
-            (id_reservasi,),
-        )
-        tiket_rows = _dict_rows(cur)
+        if res[2] == 'selesai':
+            cur.execute(
+                """SELECT t.id_tiket, t.kode_tiket, t.status_tiket
+                   FROM tiket t WHERE t.id_reservasi = %s ORDER BY t.id_tiket""",
+                (id_reservasi,),
+            )
+            tiket_rows = _dict_rows(cur)
+        else:
+            tiket_rows = []
         cur.close()
         cur = None
 
@@ -171,10 +184,11 @@ def reservasi_detail(id_reservasi):
                 'total_harga': float(res[1] or 0),
                 'status_pembayaran': res[2],
                 'kode_unik': res[3],
-                'nama_sesi': res[4],
-                'waktu_mulai': str(res[5]),
-                'waktu_selesai': str(res[6]),
-                'nama_wahana': res[7],
+                'sisa_pembayaran_detik': int(res[4] or 0),
+                'nama_sesi': res[5],
+                'waktu_mulai': str(res[6]),
+                'waktu_selesai': str(res[7]),
+                'nama_wahana': res[8],
                 'tiket': tiket_rows,
             },
         }), 200
@@ -182,6 +196,40 @@ def reservasi_detail(id_reservasi):
         if cur:
             cur.close()
         return jsonify({'status': 'gagal', 'pesan': 'Gagal memuat detail reservasi.'}), 500
+
+
+@api_customer_bp.route('/api/reservasi/<int:id_reservasi>/expire', methods=['POST'])
+@token_required
+@pelanggan_required
+def reservasi_expire(id_reservasi):
+    cur = None
+    try:
+        reservasi_model.expire_overdue_reservations(
+            id_reservasi=id_reservasi,
+            id_pengguna=current_user_id(),
+        )
+        cur = mysql.connection.cursor()
+        cur.execute(
+            """SELECT status_pembayaran
+               FROM reservasi
+               WHERE id_reservasi = %s AND id_pengguna = %s""",
+            (id_reservasi, current_user_id()),
+        )
+        row = cur.fetchone()
+        if not row:
+            return jsonify({'status': 'gagal', 'pesan': 'Reservasi tidak ditemukan.'}), 404
+        if row[0] != 'gagal':
+            return jsonify({
+                'status': 'gagal',
+                'pesan': 'Batas waktu pembayaran belum terlewati.',
+            }), 409
+        return jsonify({'status': 'sukses', 'pesan': 'Reservasi kedaluwarsa.'}), 200
+    except Exception:
+        current_app.logger.exception('Failed to expire reservation %s', id_reservasi)
+        return jsonify({'status': 'gagal', 'pesan': 'Gagal memperbarui status reservasi.'}), 500
+    finally:
+        if cur:
+            cur.close()
 
 
 # ======================================================
@@ -218,6 +266,8 @@ def pembayaran_create(id_reservasi):
         result = pembayaran_model.add_pembayaran(
             id_reservasi, {'jumlah_bayar': jumlah, 'metode_pembayaran': metode}
         )
+    except pembayaran_model.PaymentExpiredError as e:
+        return jsonify({'status': 'gagal', 'pesan': str(e)}), 409
     except ValueError as e:
         return jsonify({'status': 'gagal', 'pesan': str(e)}), 400
     except Exception:

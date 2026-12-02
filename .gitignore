@@ -17,3 +17,5 @@ build/
 .dart_tool/
 *.log
 .env
+Projek.iml
+CATATAN_PERUBAHAN.txt

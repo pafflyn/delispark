@@ -28,7 +28,12 @@ class ReservasiProvider extends ChangeNotifier {
 
   Future<Reservasi> getDetail(int id) => _service.getDetail(id);
 
-  Future<Reservasi> buat({required int idSesi, required int jumlahTiket}) async {
+  Future<void> expire(int id) => _service.expire(id);
+
+  Future<Reservasi> buat({
+    required int idSesi,
+    required int jumlahTiket,
+  }) async {
     final r = await _service.buat(idSesi: idSesi, jumlahTiket: jumlahTiket);
     await load();
     return r;

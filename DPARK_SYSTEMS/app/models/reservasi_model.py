@@ -8,10 +8,70 @@ def dictfetchall(cursor):
     columns = [col[0] for col in cursor.description]
     return [dict(zip(columns, row)) for row in cursor.fetchall()]
 
+
+def expire_overdue_reservations(id_reservasi=None, id_pengguna=None):
+    """Fail unpaid reservations after ten minutes and restore their session quotas."""
+    cur = mysql.connection.cursor()
+    conditions = [
+        "status_pembayaran = 'menunggu'",
+        "tanggal_reservasi <= DATE_SUB(NOW(), INTERVAL 10 MINUTE)",
+    ]
+    params = []
+    if id_reservasi is not None:
+        conditions.append("id_reservasi = %s")
+        params.append(id_reservasi)
+    if id_pengguna is not None:
+        conditions.append("id_pengguna = %s")
+        params.append(id_pengguna)
+
+    try:
+        cur.execute(
+            "SELECT id_reservasi FROM reservasi WHERE " + " AND ".join(conditions),
+            tuple(params),
+        )
+        expired_ids = [row[0] for row in cur.fetchall()]
+        expired_count = 0
+
+        for expired_id in expired_ids:
+            cur.execute(
+                """UPDATE reservasi
+                   SET status_pembayaran = 'gagal'
+                   WHERE id_reservasi = %s
+                     AND status_pembayaran = 'menunggu'
+                     AND tanggal_reservasi <= DATE_SUB(NOW(), INTERVAL 10 MINUTE)""",
+                (expired_id,),
+            )
+            if cur.rowcount != 1:
+                continue
+
+            cur.execute(
+                """SELECT id_sesi, COUNT(*)
+                   FROM tiket
+                   WHERE id_reservasi = %s
+                   GROUP BY id_sesi""",
+                (expired_id,),
+            )
+            for id_sesi, jumlah_tiket in cur.fetchall():
+                cur.execute(
+                    "UPDATE sesi SET kuota = COALESCE(kuota, 0) + %s WHERE id_sesi = %s",
+                    (jumlah_tiket, id_sesi),
+                )
+            expired_count += 1
+
+        mysql.connection.commit()
+        return expired_count
+    except Exception:
+        mysql.connection.rollback()
+        raise
+    finally:
+        cur.close()
+
+
 # ======================================================
 # 🟢 GET RESERVATIONS (BY USER)
 # ======================================================
 def get_reservasi_by_user(id_pengguna):
+    expire_overdue_reservations(id_pengguna=id_pengguna)
     cur = mysql.connection.cursor()
     query = """
         SELECT DISTINCT
@@ -20,7 +80,13 @@ def get_reservasi_by_user(id_pengguna):
             s.nama_sesi,
             s.waktu_mulai, 
             s.waktu_selesai, 
-            s.kuota
+            s.kuota,
+            CASE WHEN r.status_pembayaran = 'menunggu'
+                THEN GREATEST(0, CEIL(TIMESTAMPDIFF(
+                    MICROSECOND, NOW(), DATE_ADD(r.tanggal_reservasi, INTERVAL 10 MINUTE)
+                ) / 1000000))
+                 ELSE 0
+            END AS sisa_pembayaran_detik
         FROM reservasi r
         JOIN tiket t ON t.id_reservasi = r.id_reservasi
         JOIN sesi s ON t.id_sesi = s.id_sesi
@@ -150,8 +216,20 @@ def delete_reservasi(id_reservasi):
 # 🟢 GET SINGLE RESERVATION
 # ======================================================
 def get_reservasi(id_reservasi):
+    expire_overdue_reservations(id_reservasi=id_reservasi)
     cur = mysql.connection.cursor()
-    cur.execute("SELECT * FROM reservasi WHERE id_reservasi = %s", (id_reservasi,))
+    cur.execute(
+        """SELECT r.*,
+                  CASE WHEN r.status_pembayaran = 'menunggu'
+                       THEN GREATEST(0, CEIL(TIMESTAMPDIFF(
+                           MICROSECOND, NOW(), DATE_ADD(r.tanggal_reservasi, INTERVAL 10 MINUTE)
+                       ) / 1000000))
+                       ELSE 0
+                  END AS sisa_pembayaran_detik
+           FROM reservasi r
+           WHERE r.id_reservasi = %s""",
+        (id_reservasi,),
+    )
     row = cur.fetchone()
     data = {}
     if row:
